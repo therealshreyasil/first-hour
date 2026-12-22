@@ -27,6 +27,18 @@ function clampText(s: string, max: number): string {
   return (sp > max * 0.6 ? cut.slice(0, sp) : cut).replace(/[,.;:\s]+$/, "") + "…";
 }
 
+/** Keep the company name and site name in the title tag even when the job title is long. */
+function jobTitleTag(title: string, company: string): string {
+  const max = 70;
+  const suffix = " | First Hour";
+  const companyPart = company ? ` at ${company}` : "";
+  const base = `${title}${companyPart}`;
+  if ((base + suffix).length <= max) return base + suffix;
+  const room = max - (companyPart + suffix).length;
+  if (room >= 24) return clampText(title, room) + companyPart + suffix;
+  return clampText(base, max);
+}
+
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 function dateLabel(iso: string | null | undefined): string {
@@ -603,7 +615,7 @@ export function renderJobDetail(base: string, id: string): string | null {
     `${job.title} at ${job.company}${locText ? ` in ${locText}` : ""}. ${role.label} role${job.salary ? ` · ${job.salary}` : ""}. See the details and apply on First Hour.`,
     158,
   );
-  const title = clampText(`${job.title} at ${job.company} — ${role.label} job | First Hour`, 70);
+  const title = jobTitleTag(job.title, job.company);
   const descText = (job.description || "").replace(/\s+/g, " ").trim();
   const ldDesc = descText
     ? descriptionHtml(job.description).slice(0, 4000)
