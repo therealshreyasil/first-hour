@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#08090a">
+  <meta name="description" content="Private job radar for Founder's Office, Finance & Operations and Finance roles in Bangalore, India and remote.">
+  <title>First Hour — Founder's Office &amp; Finance job radar</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <!-- Login / first-run passcode -->
+  <div id="login" class="login hidden">
+    <div class="login-bg" aria-hidden="true"></div>
+    <div class="login-card">
+      <div class="login-brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <circle cx="16" cy="16" r="11.5"/>
+            <path d="M16 9.5V16l4.5 3"/>
+          </svg>
+        </span>
+        <span>First Hour</span>
+      </div>
+      <h1 id="login-title">Your private job radar.</h1>
+      <p class="login-sub" id="login-sub">Founder's Office, Finance &amp; Operations and Finance roles in Bangalore, India and remote — found minutes after they go live.</p>
+      <form id="login-form" autocomplete="off" novalidate>
+        <label for="login-pw" id="login-label">Passcode</label>
+        <input id="login-pw" type="password" name="password" required minlength="8" placeholder="At least 8 characters" autocomplete="current-password" autofocus>
+        <div class="login-error" id="login-error" role="alert"></div>
+        <button class="btn btn-primary btn-block btn-lg" type="submit" id="login-submit">Unlock</button>
+      </form>
+      <p class="login-foot">Single-user access. Your jobs, notes and pipeline stay in your own database on this machine.</p>
+    </div>
+  </div>
+
+  <!-- App shell -->
+  <div id="app" class="app hidden">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <circle cx="16" cy="16" r="11.5"/>
+            <path d="M16 9.5V16l4.5 3"/>
+          </svg>
+        </span>
+        <div>
+          <div class="brand-name">First Hour</div>
+          <div class="brand-sub">Founder's Office · Finance</div>
+        </div>
+      </div>
+
+      <nav class="nav" aria-label="Main">
+        <button class="nav-item" data-action="nav" data-view="inbox" id="nav-inbox">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13h5l1.5 3h5L16 13h5"/><path d="M5 5h14l2 8v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5z"/></svg>
+          <span>Inbox</span>
+          <span class="nav-count" id="nav-inbox-count">0</span>
+        </button>
+        <button class="nav-item" data-action="nav" data-view="fresh" id="nav-fresh">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12z"/></svg>
+          <span>1-hour window</span>
+          <span class="nav-count accent" id="nav-fresh-count">0</span>
+        </button>
+        <button class="nav-item" data-action="nav" data-view="targets" id="nav-targets">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16v12H4z"/><path d="m4 7 8 6 8-6"/></svg>
+          <span>Cold email</span>
+          <span class="nav-count" id="nav-targets-count">0</span>
+        </button>
+        <button class="nav-item" data-action="nav" data-view="pipeline" id="nav-pipeline">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="5" height="16" rx="1.2"/><rect x="10" y="4" width="5" height="11" rx="1.2"/><rect x="17" y="4" width="4" height="7" rx="1.2"/></svg>
+          <span>Pipeline</span>
+          <span class="nav-count" id="nav-pipe-count">0</span>
+        </button>
+        <button class="nav-item" data-action="nav" data-view="settings" id="nav-settings">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h7M15 18h5"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="13" cy="18" r="2"/></svg>
+          <span>Settings</span>
+        </button>
+      </nav>
+
+      <div class="scan-card">
+        <div class="scan-head">
+          <span class="dot" id="scan-dot"></span>
+          <span id="scan-title">Scanner starting…</span>
+        </div>
+        <div class="scan-meta" id="scan-meta">—</div>
+        <div class="scan-last" id="scan-last"></div>
+        <button class="btn btn-scan" data-action="refresh" id="refresh-btn">Scan now</button>
+        <div class="scan-sources" id="scan-sources"></div>
+      </div>
+
+      <div class="profile-mini">
+        <div class="avatar">SS</div>
+        <div>
+          <div class="p-name">Shreya Sil</div>
+          <div class="p-sub">Bangalore · CFA L3 · ACCA</div>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div id="view-root"></div>
+    </main>
+  </div>
+
+  <div id="drawer-root"></div>
+  <div id="toast-root" aria-live="polite"></div>
+  <script src="/app.js" defer></script>
+</body>
+</html>

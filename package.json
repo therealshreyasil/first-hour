@@ -1,0 +1,12 @@
+{
+  "name": "first-hour",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Private job radar for Founder's Office and GTM roles in Bangalore / remote.",
+  "scripts": {
+    "start": "bun run server.ts",
+    "dev": "bun run --watch server.ts",
+    "scan": "bun run src/cli-scan.ts"
+  }
+}
