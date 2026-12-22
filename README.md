@@ -33,6 +33,23 @@ The repo has a `Dockerfile` that runs the app on Bun and stores SQLite in `/data
 3. Set `HOST=0.0.0.0` and `DATA_DIR=/data` (the host sets `PORT`).
 4. Create a public domain.
 
+## Public pages and SEO
+
+Anonymous visitors and search engines get server-rendered pages:
+
+- `/` — landing page for Founder's Office, Finance & Operations, Finance and Fundraising & IR startup jobs
+- `/jobs`, `/jobs/<role>`, `/jobs/<location>`, `/jobs/<role>/<location>` — listings (roles: `founders-office`, `finance-operations`, `finance`, `fundraising-ir`; locations: `bangalore`, `remote`, `india`)
+- `/jobs/<job id>` — job detail page with `JobPosting` and breadcrumb structured data
+- `/sitemap.xml` and `/robots.txt`
+
+Signed-in users still get the app at `/`; `/app` always serves the app and is marked `noindex`. Set `PUBLIC_URL` (for example `https://first-hour-production.up.railway.app`) so canonical links and the sitemap use the public address.
+
+## Traffic (footfall)
+
+Every public page view and app load is counted on the server in the `page_views` table. The owner sees views today, last 30 days, all time, top pages and top referrers in Settings → Traffic, and can read the raw numbers at `GET /api/analytics?days=30`.
+
+No cookies and no third-party analytics scripts are used. Visitors are counted with a daily salted hash of IP and user agent; raw IP addresses are not stored. Bot and uptime hits are stored separately and left out of the reported visit counts.
+
 ## Data and privacy
 
 All data stays in a SQLite file at `data/firsthour.db` (or `DATA_DIR/firsthour.db`). This folder is ignored by git, so jobs, notes, password hashes, sessions and API keys never go to the repository.

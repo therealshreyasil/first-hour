@@ -928,6 +928,12 @@
       </header>
 
       <div class="settings-grid">
+        <section class="card" id="traffic-card">
+          <h2 class="card-title">Traffic</h2>
+          <p class="card-sub">Footfall on the public pages and the app, counted on the server.</p>
+          <div id="traffic-body" class="traffic-body"><p class="card-sub">Loading traffic…</p></div>
+        </section>
+
         <section class="card">
           <h2 class="card-title">Scanner</h2>
           <p class="card-sub">The radar checks for new roles on a timer. For LinkedIn, 15 minutes is the sweet spot: it stays under the rate limit and still catches jobs inside their first hour.</p>
@@ -1021,6 +1027,39 @@
           <p class="card-sub small">Data lives in <code>data/firsthour.db</code> on the machine running the server. Forgot the passcode? Set <code>APP_PASSWORD</code> before starting and sign in with that, or delete the database file (this erases all tracking data).</p>
         </section>
       </div>`;
+    void loadTraffic();
+  }
+
+  async function loadTraffic() {
+    const el = $("#traffic-body");
+    if (!el) return;
+    try {
+      const res = await api("/api/analytics?days=30");
+      const a = res.analytics;
+      if (!a) throw new Error("No data");
+      const days = (a.byDay || []).slice().reverse().slice(-14);
+      const max = Math.max(1, ...days.map((d) => Number(d.views) || 0));
+      const bars = days
+        .map(
+          (d) =>
+            `<div class="traffic-bar" title="${esc(d.day)}: ${d.views} views, ${d.uniques} visitors"><span style="height:${Math.max(4, Math.round(((Number(d.views) || 0) / max) * 100))}%"></span><small>${esc(String(d.day).slice(8, 10))}</small></div>`,
+        )
+        .join("");
+      el.innerHTML = `
+        <div class="traffic-kpis">
+          <div><b>${a.today.views}</b><span>views today · ${a.today.uniques} visitors</span></div>
+          <div><b>${a.range.views}</b><span>views in ${a.days} days · ${a.range.uniques} visitors</span></div>
+          <div><b>${a.total.views}</b><span>views all time · ${a.total.bots} bot hits skipped</span></div>
+        </div>
+        ${days.length ? `<div class="traffic-chart" aria-label="Views per day">${bars}</div>` : `<p class="card-sub">No visits recorded yet. Open the public page to see counts here.</p>`}
+        <div class="traffic-lists">
+          <div><h3>Top pages</h3>${(a.topPages || []).length ? `<ul>${a.topPages.slice(0, 8).map((p) => `<li><span>${esc(p.path)}</span><b>${p.views}</b></li>`).join("")}</ul>` : `<p class="card-sub">No page views in this period.</p>`}</div>
+          <div><h3>Top referrers</h3>${(a.topReferrers || []).length ? `<ul>${a.topReferrers.slice(0, 8).map((r) => `<li><span>${esc(r.host)}</span><b>${r.views}</b></li>`).join("")}</ul>` : `<p class="card-sub">No referrers yet.</p>`}</div>
+        </div>
+        <p class="card-sub small">Counted on the server in your own database. Search bots, curl and uptime checks are counted separately and left out of these numbers. No cookies and no raw IP addresses are stored.</p>`;
+    } catch (e) {
+      el.innerHTML = `<p class="card-sub">Could not load traffic: ${esc(e.message || "error")}</p>`;
+    }
   }
 
   function setHint(sel, msg, cls) {

@@ -1,6 +1,8 @@
 import { existsSync } from "node:fs";
 import { join, normalize, sep } from "node:path";
+import { analyticsSummary, trackPageView } from "./src/analytics";
 import * as auth from "./src/auth";
+import { renderJobDetail, renderJobsList, renderLanding, robotsTxt, sitemapXml } from "./src/seo";
 import { buildColdEmail, buildIntroNote, NOTE_TEMPLATES, PROFILE, SOURCE_LABELS } from "./src/resume";
 import { getJob, getSetting, listJobs, patchJob, setSetting } from "./src/db";
 import { getTarget, listTargets, patchTarget, targetsMeta } from "./src/targets";
@@ -28,6 +30,9 @@ const SECURITY_HEADERS: Record<string, string> = {
 const CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
+const SEO_CSP =
+  "default-src 'self'; style-src 'self'; img-src 'self' data:; script-src 'unsafe-inline'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -49,6 +54,92 @@ function json(data: unknown, status = 200, extra: Record<string, string> = {}): 
       ...extra,
     },
   });
+}
+
+function publicBaseUrl(req: Request, url: URL): string {
+  const env = (process.env.PUBLIC_URL || "").trim().replace(/\/+$/, "");
+  if (env) return env;
+  const proto = (req.headers.get("x-forwarded-proto") || url.protocol.replace(":", "") || "https").split(",")[0].trim();
+  const host = (req.headers.get("x-forwarded-host") || req.headers.get("host") || url.host).split(",")[0].trim();
+  return `${proto}://${host}`;
+}
+
+function seoHtml(body: string, status = 200): Response {
+  return new Response(body, {
+    status,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "public, max-age=0, must-revalidate",
+      "Content-Security-Policy": SEO_CSP,
+      ...SECURITY_HEADERS,
+    },
+  });
+}
+
+/** Server-rendered public pages for search engines and anonymous visitors. */
+function handlePublic(req: Request, url: URL): Response | null {
+  const path = url.pathname;
+  const base = publicBaseUrl(req, url);
+
+  if (path === "/robots.txt") {
+    return new Response(robotsTxt(base), {
+      status: 200,
+      headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=3600", ...SECURITY_HEADERS },
+    });
+  }
+  if (path === "/sitemap.xml") {
+    return new Response(sitemapXml(base), {
+      status: 200,
+      headers: { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=900", ...SECURITY_HEADERS },
+    });
+  }
+  if (path === "/app" || path === "/app/") {
+    const page = serveStatic("/index.html");
+    if (!page) return null;
+    trackPageView(req, "/app");
+    const headers = new Headers(page.headers);
+    headers.set("X-Robots-Tag", "noindex, follow");
+    headers.set("Cache-Control", "no-cache");
+    return new Response(page.body, { status: 200, headers });
+  }
+  if (path === "/") {
+    // Signed-in people go straight to the app. Everyone else (and search bots) get the public landing page.
+    if (auth.getSession(req)) {
+      trackPageView(req, "/app");
+      return serveStatic("/index.html");
+    }
+    trackPageView(req, "/");
+    return seoHtml(renderLanding(base));
+  }
+  if (path === "/jobs" || path === "/jobs/" || path.startsWith("/jobs/")) {
+    let parts: string[];
+    try {
+      parts = path.replace(/^\/jobs\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
+    } catch {
+      return null;
+    }
+    if (parts.length === 0) {
+      const page = renderJobsList(base);
+      if (!page) return null;
+      trackPageView(req, "/jobs");
+      return seoHtml(page);
+    }
+    if (parts.length === 1) {
+      const seg = parts[0];
+      const page = renderJobsList(base, seg, undefined) || renderJobsList(base, undefined, seg) || renderJobDetail(base, seg);
+      if (!page) return null;
+      trackPageView(req, `/jobs/${seg}`);
+      return seoHtml(page);
+    }
+    if (parts.length === 2) {
+      const page = renderJobsList(base, parts[0], parts[1]);
+      if (!page) return null;
+      trackPageView(req, `/jobs/${parts[0]}/${parts[1]}`);
+      return seoHtml(page);
+    }
+    return null;
+  }
+  return null;
 }
 
 function serveStatic(pathname: string): Response | null {
@@ -255,6 +346,11 @@ async function handleApi(req: Request, url: URL, method: string): Promise<Respon
   const owner = session.kind === "owner";
   const userId = session.kind === "account" ? session.id : undefined;
 
+  if (path === "/api/analytics" && method === "GET") {
+    if (!owner) return json({ error: "Only the app owner can see traffic stats." }, 403);
+    return json({ analytics: analyticsSummary(Number(url.searchParams.get("days") || 30)) });
+  }
+
   if (path === "/api/jobs" && method === "GET") {
     return json({ jobs: listJobs(userId), now: Date.now() });
   }
@@ -387,6 +483,8 @@ const server = Bun.serve({
     try {
       if (url.pathname.startsWith("/api/")) return await handleApi(req, url, method);
       if (method !== "GET" && method !== "HEAD") return new Response("Method not allowed", { status: 405 });
+      const pub = handlePublic(req, url);
+      if (pub) return pub;
       return serveStatic(url.pathname) || new Response("Not found", { status: 404, headers: SECURITY_HEADERS });
     } catch (e) {
       console.error("[server] error:", e);
