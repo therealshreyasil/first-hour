@@ -95,7 +95,7 @@ function clientIp(req: Request): string {
   return "local";
 }
 
-function settingsPayload() {
+function settingsPayload(owner = true) {
   return {
     profile: PROFILE,
     noteTemplates: NOTE_TEMPLATES,
@@ -103,7 +103,7 @@ function settingsPayload() {
     allSources: ALL_SOURCES,
     enabledSources: getEnabledSources(),
     pollMinutes: getPollMinutes(),
-    adzunaAppId: getSetting("adzuna_app_id") || "",
+    adzunaAppId: owner ? getSetting("adzuna_app_id") || "" : "",
     hasAdzunaKey: !!(getSetting("adzuna_app_key") || "").trim(),
     hasJsearchKey: !!(getSetting("rapidapi_key") || "").trim(),
     hasSerperKey: !!(getSetting("serper_key") || "").trim(),
@@ -117,7 +117,7 @@ function csvEscape(v: unknown): string {
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-function exportCsv(): Response {
+function exportCsv(userId?: string): Response {
   const cols: [string, (j: ReturnType<typeof listJobs>[number]) => unknown][] = [
     ["Title", (j) => j.title],
     ["Company", (j) => j.company],
@@ -134,7 +134,7 @@ function exportCsv(): Response {
     ["URL", (j) => j.url],
     ["Notes", (j) => j.notes],
   ];
-  const rows = listJobs().filter((j) => j.status !== "hidden");
+  const rows = listJobs(userId).filter((j) => j.status !== "hidden");
   const lines = [cols.map((c) => csvEscape(c[0])).join(",")];
   for (const j of rows) lines.push(cols.map((c) => csvEscape(c[1](j))).join(","));
   return new Response("\uFEFF" + lines.join("\r\n"), {
@@ -153,15 +153,21 @@ async function handleApi(req: Request, url: URL, method: string): Promise<Respon
 
   /* ---------------- public auth routes ---------------- */
   if (path === "/api/auth/me" && method === "GET") {
+    const s = auth.getSession(req);
     return json({
-      authed: auth.isAuthed(req),
+      authed: !!s,
       needsSetup: auth.needsSetup(),
       envPassword: auth.hasEnvPassword(),
+      passcodeAvailable: auth.hasOwnerPasscode(),
+      passcodeSetupAllowed: auth.passcodeSetupAllowed(),
+      account: s && s.kind === "account" ? { email: s.email } : null,
     });
   }
 
   if (path === "/api/auth/setup" && method === "POST") {
-    if (!auth.needsSetup()) return json({ error: "Setup is already complete. Sign in instead." }, 400);
+    if (!auth.passcodeSetupAllowed()) {
+      return json({ error: "Passcode setup is turned off on this server. Use an email account." }, 400);
+    }
     const body = await readBody(req);
     const pw = String(body.password || "");
     if (pw.length < 8) return json({ error: "Use at least 8 characters for your passcode." }, 400);
@@ -169,46 +175,98 @@ async function handleApi(req: Request, url: URL, method: string): Promise<Respon
     return json({ ok: true }, 200, { "Set-Cookie": auth.sessionCookieHeader(req, auth.makeSessionToken()) });
   }
 
+  if (path === "/api/auth/signup" && method === "POST") {
+    const ip = clientIp(req);
+    const now = Date.now();
+    const key = "signup:" + ip;
+    const rec = attempts.get(key);
+    if (rec && rec.until > now && rec.n >= 10) {
+      return json({ error: "Too many sign-ups from this network. Wait 10 minutes and try again." }, 429);
+    }
+    const body = await readBody(req);
+    try {
+      const account = await auth.signUp(body.email, body.password);
+      const cur = rec && rec.until > now ? rec : { n: 0, until: now + 10 * 60e3 };
+      cur.n += 1;
+      attempts.set(key, cur);
+      const token = auth.createAccountSession(account.id);
+      return json(
+        { ok: true, account: { email: account.email } },
+        200,
+        { "Set-Cookie": auth.sessionCookieHeader(req, token) },
+      );
+    } catch (e) {
+      if (e instanceof auth.AuthError) return json({ error: e.message }, 400);
+      throw e;
+    }
+  }
+
   if (path === "/api/auth/login" && method === "POST") {
     const ip = clientIp(req);
     const now = Date.now();
-    const rec = attempts.get(ip);
+    const key = "login:" + ip;
+    const rec = attempts.get(key);
     if (rec && rec.until > now && rec.n >= 8) {
       return json({ error: "Too many attempts. Wait 10 minutes and try again." }, 429);
     }
     const body = await readBody(req);
+    const bumpFail = async () => {
+      const cur = rec && rec.until > now ? rec : { n: 0, until: now + 10 * 60e3 };
+      cur.n += 1;
+      attempts.set(key, cur);
+      await Bun.sleep(350);
+    };
+
+    // Email + password account sign-in.
+    if (body.email !== undefined && body.email !== null && String(body.email).trim() !== "") {
+      const account = await auth.signIn(body.email, body.password);
+      if (!account) {
+        await bumpFail();
+        return json({ error: "Wrong email or password." }, 401);
+      }
+      attempts.delete(key);
+      const token = auth.createAccountSession(account.id);
+      return json(
+        { ok: true, account: { email: account.email } },
+        200,
+        { "Set-Cookie": auth.sessionCookieHeader(req, token) },
+      );
+    }
+
+    // Single-user owner passcode.
     const pw = String(body.password || "");
     const ok = await auth.verifyPassword(pw);
     if (!ok) {
-      const cur = rec && rec.until > now ? rec : { n: 0, until: now + 10 * 60e3 };
-      cur.n += 1;
-      attempts.set(ip, cur);
-      await Bun.sleep(350);
+      await bumpFail();
       return json({ error: "Wrong passcode." }, 401);
     }
-    attempts.delete(ip);
+    attempts.delete(key);
     return json({ ok: true }, 200, { "Set-Cookie": auth.sessionCookieHeader(req, auth.makeSessionToken()) });
   }
 
   if (path === "/api/auth/logout" && method === "POST") {
+    auth.destroyAccountSession(req);
     return json({ ok: true }, 200, { "Set-Cookie": auth.clearCookieHeader(req) });
   }
 
   /* ---------------- authenticated routes ---------------- */
-  if (!auth.isAuthed(req)) return json({ error: "Unauthorized" }, 401);
+  const session = auth.getSession(req);
+  if (!session) return json({ error: "Unauthorized" }, 401);
+  const owner = session.kind === "owner";
+  const userId = session.kind === "account" ? session.id : undefined;
 
   if (path === "/api/jobs" && method === "GET") {
-    return json({ jobs: listJobs(), now: Date.now() });
+    return json({ jobs: listJobs(userId), now: Date.now() });
   }
 
   if (path === "/api/targets" && method === "GET") {
-    return json({ targets: listTargets(), now: Date.now() });
+    return json({ targets: listTargets(userId), now: Date.now() });
   }
 
   const tm = path.match(/^\/api\/targets\/([^/]+)(?:\/(email))?$/);
   if (tm) {
     const id = decodeURIComponent(tm[1]);
-    const target = getTarget(id);
+    const target = getTarget(id, userId);
     if (!target) return json({ error: "Target not found." }, 404);
     if (tm[2] === "email" && method === "GET") {
       return json({ note: buildColdEmail(target) });
@@ -218,7 +276,7 @@ async function handleApi(req: Request, url: URL, method: string): Promise<Respon
       const patch: Record<string, unknown> = {};
       if (typeof b.status === "string") patch.status = b.status;
       if (typeof b.notes === "string") patch.notes = b.notes.slice(0, 4000);
-      return json({ target: patchTarget(id, patch) });
+      return json({ target: patchTarget(id, patch, userId) });
     }
   }
 
@@ -227,10 +285,11 @@ async function handleApi(req: Request, url: URL, method: string): Promise<Respon
   }
 
   if (path === "/api/settings" && method === "GET") {
-    return json({ settings: settingsPayload() });
+    return json({ settings: settingsPayload(owner) });
   }
 
   if (path === "/api/settings" && method === "POST") {
+    if (!owner) return json({ error: "Only the app owner can change scanner settings." }, 403);
     const b = await readBody(req);
     if (Array.isArray(b.enabledSources)) {
       const arr = b.enabledSources.filter((s: unknown) => typeof s === "string" && (ALL_SOURCES as string[]).includes(s));
@@ -245,10 +304,26 @@ async function handleApi(req: Request, url: URL, method: string): Promise<Respon
     if (typeof b.jsearchKey === "string") setSetting("rapidapi_key", b.jsearchKey.trim().slice(0, 200));
     if (typeof b.serperKey === "string") setSetting("serper_key", b.serperKey.trim().slice(0, 200));
     reschedule();
-    return json({ ok: true, settings: settingsPayload(), status: getScanState() });
+    return json({ ok: true, settings: settingsPayload(true), status: getScanState() });
+  }
+
+  if (path === "/api/auth/account/password" && method === "POST") {
+    if (session.kind !== "account") {
+      return json({ error: "Only email accounts can change this password." }, 400);
+    }
+    const b = await readBody(req);
+    try {
+      await auth.changeAccountPassword(session.id, b.current, b.next);
+    } catch (e) {
+      if (e instanceof auth.AuthError) return json({ error: e.message }, 400);
+      throw e;
+    }
+    const token = auth.createAccountSession(session.id);
+    return json({ ok: true }, 200, { "Set-Cookie": auth.sessionCookieHeader(req, token) });
   }
 
   if (path === "/api/auth/password" && method === "POST") {
+    if (!owner) return json({ error: "Only the app owner can change the passcode." }, 403);
     if (auth.hasEnvPassword()) {
       return json({ error: "The passcode is set by the APP_PASSWORD environment variable." }, 400);
     }
@@ -262,19 +337,20 @@ async function handleApi(req: Request, url: URL, method: string): Promise<Respon
   }
 
   if (path === "/api/refresh" && method === "POST") {
+    if (!owner) return json({ error: "Only the app owner can start a scan. Scans still run on a timer." }, 403);
     const started = triggerScan("manual");
     return json({ started, status: getScanState(), now: Date.now() });
   }
 
   if (path === "/api/export.csv" && method === "GET") {
-    return exportCsv();
+    return exportCsv(userId);
   }
 
   const m = path.match(/^\/api\/jobs\/([^/]+)(?:\/(viewed|note))?$/);
   if (m) {
     const id = decodeURIComponent(m[1]);
     const sub = m[2];
-    const job = getJob(id);
+    const job = getJob(id, userId);
     if (!job) return json({ error: "Job not found." }, 404);
 
     if (sub === "note" && method === "GET") {
@@ -282,7 +358,7 @@ async function handleApi(req: Request, url: URL, method: string): Promise<Respon
     }
 
     if (sub === "viewed" && method === "POST") {
-      const updated = job.viewed_at ? job : patchJob(id, { viewed_at: new Date().toISOString() });
+      const updated = job.viewed_at ? job : patchJob(id, { viewed_at: new Date().toISOString() }, undefined, userId);
       return json({ job: updated });
     }
 
@@ -294,7 +370,7 @@ async function handleApi(req: Request, url: URL, method: string): Promise<Respon
       if (typeof b.next_step === "string") patch.next_step = b.next_step.slice(0, 300);
       if (b.next_step_at !== undefined) patch.next_step_at = b.next_step_at ? String(b.next_step_at).slice(0, 40) : null;
       if (typeof b.contact === "string") patch.contact = b.contact.slice(0, 300);
-      const updated = patchJob(id, patch);
+      const updated = patchJob(id, patch, undefined, userId);
       return json({ job: updated });
     }
   }

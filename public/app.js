@@ -65,6 +65,10 @@
   const state = {
     authed: false,
     needsSetup: false,
+    passcodeAvailable: false,
+    passcodeSetupAllowed: false,
+    account: null,
+    loginMode: null,
     view: "inbox",
     jobs: [],
     targets: [],
@@ -180,25 +184,81 @@
   }
 
   /* ============================== auth ============================== */
+  function setLoginMode(mode) {
+    state.loginMode = mode;
+    renderLogin();
+  }
+
   function showLogin() {
     $("#app").classList.add("hidden");
     $("#login").classList.remove("hidden");
     $("#drawer-root").innerHTML = "";
     document.body.classList.remove("drawer-open");
-    const setup = !!state.needsSetup;
-    $("#login-title").textContent = setup ? "Create your private passcode." : "Your private job radar.";
-    $("#login-sub").textContent = setup
-      ? "Single-user access. Set a passcode now — you will use it every time you open the radar."
-      : "Founder's Office, Finance & Operations and Finance roles in Bangalore, India and remote — found minutes after they go live.";
-    $("#login-label").textContent = setup ? "New passcode (8+ characters)" : "Passcode";
-    $("#login-submit").textContent = setup ? "Create passcode & enter" : "Unlock";
+    const canPasscode = !!state.passcodeAvailable || !!state.passcodeSetupAllowed;
+    if (!state.loginMode) state.loginMode = canPasscode ? "passcode" : "signin";
+    if (state.loginMode === "passcode" && !canPasscode) state.loginMode = "signin";
+    renderLogin();
+  }
+
+  function renderLogin() {
+    const mode = state.loginMode || "signin";
+    const isPasscode = mode === "passcode";
+    const setup = isPasscode && !!state.needsSetup;
+    const canPasscode = !!state.passcodeAvailable || !!state.passcodeSetupAllowed;
+    const errEl = $("#login-error");
+    $("#login-tabs").classList.toggle("hidden", isPasscode);
+    $("#login-email-field").classList.toggle("hidden", isPasscode);
+    $("#login-tab-signin").classList.toggle("active", mode === "signin");
+    $("#login-tab-signup").classList.toggle("active", mode === "signup");
+    if (isPasscode) {
+      $("#login-title").textContent = setup ? "Create your private passcode." : "Your private job radar.";
+      $("#login-sub").textContent = setup
+        ? "Single-user access. Set a passcode now — you will use it every time you open the radar."
+        : "Founder's Office, Finance & Operations and Finance roles in Bangalore, India and remote — found minutes after they go live.";
+      $("#login-label").textContent = setup ? "New passcode (8+ characters)" : "Passcode";
+      $("#login-submit").textContent = setup ? "Create passcode & enter" : "Unlock";
+      $("#login-pw").setAttribute("autocomplete", setup ? "new-password" : "current-password");
+      $("#login-foot").textContent = "Single-user access. Your jobs, notes and pipeline stay in your own database on this machine.";
+    } else {
+      const signup = mode === "signup";
+      $("#login-title").textContent = signup ? "Create your account." : "Your job radar.";
+      $("#login-sub").textContent = signup
+        ? "Sign up with your email to keep your own shortlist, notes and pipeline. One account per email."
+        : "Founder's Office, Finance & Operations and Finance roles in Bangalore, India and remote — found minutes after they go live.";
+      $("#login-label").textContent = "Password";
+      $("#login-submit").textContent = signup ? "Create account" : "Sign in";
+      $("#login-pw").setAttribute("autocomplete", signup ? "new-password" : "current-password");
+      $("#login-foot").textContent = "Your jobs, notes and pipeline stay in your own account, linked to your email. Other people cannot see them.";
+    }
     $("#login-pw").value = "";
-    $("#login-pw").setAttribute("autocomplete", setup ? "new-password" : "current-password");
-    $("#login-error").textContent = "";
+    errEl.textContent = "";
+    const sw = $("#login-switch");
+    sw.classList.toggle("hidden", !canPasscode);
+    sw.textContent = isPasscode ? "Sign in with email instead" : "Use passcode instead";
     setTimeout(() => {
-      const el = $("#login-pw");
+      const el = isPasscode ? $("#login-pw") : $("#login-email");
       if (el) el.focus();
     }, 60);
+  }
+
+  function applyAccountUI() {
+    const mini = $(".profile-mini");
+    if (!mini) return;
+    const av = $(".profile-mini .avatar");
+    const pn = $(".profile-mini .p-name");
+    const ps = $(".profile-mini .p-sub");
+    if (state.account) {
+      const email = state.account.email || "";
+      const handle = email.split("@")[0] || "You";
+      const initials = handle.replace(/[^a-z0-9]/gi, "").slice(0, 2).toUpperCase() || "ME";
+      if (av) av.textContent = initials;
+      if (pn) pn.textContent = handle;
+      if (ps) ps.textContent = email;
+    } else {
+      if (av) av.textContent = "SS";
+      if (pn) pn.textContent = "Shreya Sil";
+      if (ps) ps.textContent = "Bangalore · CFA L3 · ACCA";
+    }
   }
 
   async function boot() {
@@ -206,6 +266,9 @@
       const me = await fetch("/api/auth/me", { credentials: "same-origin" }).then((r) => r.json());
       state.authed = !!me.authed;
       state.needsSetup = !!me.needsSetup;
+      state.passcodeAvailable = !!me.passcodeAvailable;
+      state.passcodeSetupAllowed = !!me.passcodeSetupAllowed;
+      state.account = me.account || null;
       if (me.authed) await enterApp();
       else showLogin();
     } catch {
@@ -217,6 +280,7 @@
   async function enterApp() {
     $("#login").classList.add("hidden");
     $("#app").classList.remove("hidden");
+    applyAccountUI();
     try {
       await loadAll();
     } catch (e) {
@@ -259,6 +323,8 @@
       await api("/api/auth/logout", { method: "POST" });
     } catch {}
     state.authed = false;
+    state.account = null;
+    state.loginMode = null;
     state.jobs = [];
     state.selectedId = null;
     state.status = null;
@@ -821,6 +887,33 @@
     const root = $("#view-root");
     const s = state.settings;
     if (!s) return;
+    if (state.account) {
+      root.innerHTML = `
+        <header class="view-head">
+          <div>
+            <div class="eyebrow">Account</div>
+            <h1>Settings.</h1>
+            <p class="sub">Signed in as ${esc(state.account.email)}. Your shortlist, notes, next steps and pipeline are saved to your account.</p>
+          </div>
+        </header>
+        <div class="settings-grid">
+          <section class="card">
+            <h2 class="card-title">Your account</h2>
+            <p class="card-sub">You are signed in as <strong>${esc(state.account.email)}</strong>. Jobs are scanned once for everyone. Your tracking data is linked to your email only and is not visible to other people.</p>
+            <form id="acct-pw-form" class="key-block" autocomplete="off">
+              <label class="field"><span>Current password</span><input id="s-acct-cur" type="password" autocomplete="current-password"></label>
+              <label class="field"><span>New password (8+ characters)</span><input id="s-acct-new" type="password" autocomplete="new-password"></label>
+              <div class="field-actions"><button class="btn btn-ghost btn-sm" type="submit">Update password</button><span class="muted-note" id="s-acct-hint"></span></div>
+            </form>
+            <div class="data-row">
+              <a class="btn btn-ghost btn-sm" href="/api/export.csv" download>${ICONS.download} Export CSV</a>
+              <button class="btn btn-ghost btn-sm" data-action="signout">${ICONS.logout} Sign out</button>
+            </div>
+            <p class="card-sub small">Forgot your password? There is no reset email yet. Ask the app owner to help, or create a new account with another email.</p>
+          </section>
+        </div>`;
+      return;
+    }
     const p = s.profile || {};
     const notifSupported = "Notification" in window;
     const notifOn = notifSupported && Notification.permission === "granted";
@@ -1289,6 +1382,15 @@
 
   /* ============================== events ============================== */
   document.addEventListener("click", (e) => {
+    const modeBtn = e.target.closest("[data-login-mode]");
+    if (modeBtn) {
+      setLoginMode(modeBtn.dataset.loginMode);
+      return;
+    }
+    if (e.target.id === "login-switch") {
+      setLoginMode(state.loginMode === "passcode" ? "signin" : "passcode");
+      return;
+    }
     const el = e.target.closest("[data-action]");
     if (!el) {
       const card = e.target.closest(".job-card");
@@ -1358,23 +1460,52 @@
     if (e.target.id === "login-form") {
       e.preventDefault();
       const pwEl = $("#login-pw");
+      const emailEl = $("#login-email");
       const errEl = $("#login-error");
       const btn = $("#login-submit");
+      const mode = state.loginMode || "signin";
       const pw = pwEl.value;
       errEl.textContent = "";
-      if (pw.length < 8) {
-        errEl.textContent = state.needsSetup ? "Use at least 8 characters for your passcode." : "Enter your passcode.";
-        pwEl.focus();
-        return;
+      if (mode === "passcode") {
+        if (pw.length < 8) {
+          errEl.textContent = state.needsSetup ? "Use at least 8 characters for your passcode." : "Enter your passcode.";
+          pwEl.focus();
+          return;
+        }
+      } else {
+        const email = (emailEl.value || "").trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+          errEl.textContent = "Enter a valid email address.";
+          emailEl.focus();
+          return;
+        }
+        if (!pw) {
+          errEl.textContent = mode === "signup" ? "Use at least 8 characters for your password." : "Enter your password.";
+          pwEl.focus();
+          return;
+        }
+        if (mode === "signup" && pw.length < 8) {
+          errEl.textContent = "Use at least 8 characters for your password.";
+          pwEl.focus();
+          return;
+        }
       }
       btn.disabled = true;
       try {
-        const endpoint = state.needsSetup ? "/api/auth/setup" : "/api/auth/login";
+        let endpoint;
+        let payload;
+        if (mode === "passcode") {
+          endpoint = state.needsSetup ? "/api/auth/setup" : "/api/auth/login";
+          payload = { password: pw };
+        } else {
+          endpoint = mode === "signup" ? "/api/auth/signup" : "/api/auth/login";
+          payload = { email: (emailEl.value || "").trim(), password: pw };
+        }
         const res = await fetch(endpoint, {
           method: "POST",
           credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ password: pw }),
+          body: JSON.stringify(payload),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
@@ -1384,12 +1515,29 @@
         }
         state.authed = true;
         state.needsSetup = false;
+        state.account = data.account || (mode === "passcode" ? null : { email: (emailEl.value || "").trim().toLowerCase() });
+        state.loginMode = null;
         pwEl.value = "";
+        if (emailEl) emailEl.value = "";
         await enterApp();
       } catch {
         errEl.textContent = "Cannot reach the server. Is it running?";
       } finally {
         btn.disabled = false;
+      }
+      return;
+    }
+    if (e.target.id === "acct-pw-form") {
+      e.preventDefault();
+      const current = ($("#s-acct-cur") || {}).value || "";
+      const next = ($("#s-acct-new") || {}).value || "";
+      try {
+        await api("/api/auth/account/password", { method: "POST", body: JSON.stringify({ current, next }) });
+        if ($("#s-acct-cur")) $("#s-acct-cur").value = "";
+        if ($("#s-acct-new")) $("#s-acct-new").value = "";
+        setHint("#s-acct-hint", "Password updated.", "ok");
+      } catch (err) {
+        setHint("#s-acct-hint", err.message || "Could not update password.", "err");
       }
       return;
     }

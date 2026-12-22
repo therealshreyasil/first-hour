@@ -175,8 +175,14 @@ function retightenStoredJobs(): void {
         workType: r.work_type,
         isRemote: r.work_type === "Remote",
       });
-      if (!ev.accepted) del.run(r.id);
-      else upd.run(ev.score, JSON.stringify(ev.tags), JSON.stringify(ev.reasons), ev.locType, r.id);
+      if (!ev.accepted) {
+        // Keep jobs that any account has tracked, so cleanup never removes someone's pipeline.
+        const tracked = db.query("SELECT 1 AS x FROM user_jobs WHERE job_id = ? AND status != 'new' LIMIT 1").get(r.id);
+        if (!tracked) {
+          db.query("DELETE FROM user_jobs WHERE job_id = ?").run(r.id);
+          del.run(r.id);
+        }
+      } else upd.run(ev.score, JSON.stringify(ev.tags), JSON.stringify(ev.reasons), ev.locType, r.id);
     }
   });
   tx();

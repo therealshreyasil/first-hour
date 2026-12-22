@@ -30,6 +30,15 @@ CREATE TABLE IF NOT EXISTS targets (
 );
 CREATE INDEX IF NOT EXISTS idx_targets_bucket ON targets(bucket);
 CREATE INDEX IF NOT EXISTS idx_targets_status ON targets(status);
+CREATE TABLE IF NOT EXISTS user_targets (
+  user_id TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'new',
+  notes TEXT NOT NULL DEFAULT '',
+  emailed_at TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, target_id)
+);
 `);
 
 export const TARGETS_EVERY_MS = 20 * 3600e3;
@@ -65,13 +74,34 @@ function toTarget(r: TargetRow): Target {
   return { ...r, founders };
 }
 
-export function listTargets(): Target[] {
-  const rows = db.query("SELECT * FROM targets ORDER BY first_seen_at DESC, name ASC").all() as TargetRow[];
+/** Shared target joined with one account's own tracking fields. */
+const USER_TARGET_COLUMNS = `
+  t.id, t.name, t.batch, t.team_size, t.location, t.website, t.directory_url, t.one_liner, t.bucket, t.founders,
+  COALESCE(u.status, 'new') AS status,
+  COALESCE(u.notes, '') AS notes,
+  u.emailed_at AS emailed_at,
+  t.first_seen_at,
+  COALESCE(u.updated_at, t.updated_at) AS updated_at`;
+
+export function listTargets(userId?: string): Target[] {
+  const rows = (
+    userId
+      ? db
+          .query(
+            `SELECT ${USER_TARGET_COLUMNS} FROM targets t LEFT JOIN user_targets u ON u.target_id = t.id AND u.user_id = ? ORDER BY t.first_seen_at DESC, t.name ASC`,
+          )
+          .all(userId)
+      : db.query("SELECT * FROM targets ORDER BY first_seen_at DESC, name ASC").all()
+  ) as TargetRow[];
   return rows.map(toTarget);
 }
 
-export function getTarget(id: string): Target | null {
-  const row = db.query("SELECT * FROM targets WHERE id = ?").get(id) as TargetRow | null;
+export function getTarget(id: string, userId?: string): Target | null {
+  const row = (
+    userId
+      ? db.query(`SELECT ${USER_TARGET_COLUMNS} FROM targets t LEFT JOIN user_targets u ON u.target_id = t.id AND u.user_id = ? WHERE t.id = ?`).get(userId, id)
+      : db.query("SELECT * FROM targets WHERE id = ?").get(id)
+  ) as TargetRow | null;
   return row ? toTarget(row) : null;
 }
 
@@ -82,12 +112,14 @@ export function targetsMeta(): { count: number; refreshedAt: string | null; erro
   return { count, refreshedAt, error: getSetting("targets_error") || null };
 }
 
-export function patchTarget(id: string, patch: Record<string, unknown>): Target | null {
-  const existing = getTarget(id);
+export function patchTarget(id: string, patch: Record<string, unknown>, userId?: string): Target | null {
+  const existing = getTarget(id, userId);
   if (!existing) return null;
   const now = new Date().toISOString();
   const sets: string[] = [];
-  const params: Record<string, unknown> = { $id: id, $now: now };
+  const params: Record<string, unknown> = userId
+    ? { $user_id: userId, $target_id: id, $now: now }
+    : { $id: id, $now: now };
   if (typeof patch.status === "string" && ["new", "emailed", "replied", "closed"].includes(patch.status)) {
     sets.push("status = $status");
     params.$status = patch.status;
@@ -102,6 +134,17 @@ export function patchTarget(id: string, patch: Record<string, unknown>): Target 
     params.$notes = patch.notes.slice(0, 4000);
   }
   if (!sets.length) return existing;
+  if (userId) {
+    db.query("INSERT INTO user_targets (user_id, target_id, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id, target_id) DO NOTHING").run(
+      userId,
+      id,
+      now,
+    );
+    db.query(`UPDATE user_targets SET ${sets.join(", ")}, updated_at = $now WHERE user_id = $user_id AND target_id = $target_id`).run(
+      params as any,
+    );
+    return getTarget(id, userId);
+  }
   db.query(`UPDATE targets SET ${sets.join(", ")}, updated_at = $now WHERE id = $id`).run(params as any);
   return getTarget(id);
 }

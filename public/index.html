@@ -27,15 +27,24 @@
         </span>
         <span>First Hour</span>
       </div>
-      <h1 id="login-title">Your private job radar.</h1>
+      <h1 id="login-title">Your job radar.</h1>
       <p class="login-sub" id="login-sub">Founder's Office, Finance &amp; Operations and Finance roles in Bangalore, India and remote — found minutes after they go live.</p>
+      <div class="login-tabs hidden" id="login-tabs" role="tablist" aria-label="Sign in or create account">
+        <button type="button" class="login-tab active" data-login-mode="signin" id="login-tab-signin">Sign in</button>
+        <button type="button" class="login-tab" data-login-mode="signup" id="login-tab-signup">Create account</button>
+      </div>
       <form id="login-form" autocomplete="off" novalidate>
-        <label for="login-pw" id="login-label">Passcode</label>
-        <input id="login-pw" type="password" name="password" required minlength="8" placeholder="At least 8 characters" autocomplete="current-password" autofocus>
+        <div id="login-email-field">
+          <label for="login-email" id="login-email-label">Email</label>
+          <input id="login-email" type="email" name="email" placeholder="you@example.com" autocomplete="email" inputmode="email" spellcheck="false" autocapitalize="none">
+        </div>
+        <label for="login-pw" id="login-label">Password</label>
+        <input id="login-pw" type="password" name="password" required minlength="8" placeholder="At least 8 characters" autocomplete="current-password">
         <div class="login-error" id="login-error" role="alert"></div>
-        <button class="btn btn-primary btn-block btn-lg" type="submit" id="login-submit">Unlock</button>
+        <button class="btn btn-primary btn-block btn-lg" type="submit" id="login-submit">Sign in</button>
       </form>
-      <p class="login-foot">Single-user access. Your jobs, notes and pipeline stay in your own database on this machine.</p>
+      <button type="button" class="login-switch hidden" id="login-switch">Use passcode instead</button>
+      <p class="login-foot" id="login-foot">Your jobs, notes and pipeline stay in your own account, linked to your email.</p>
     </div>
   </div>
 

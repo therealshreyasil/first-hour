@@ -59,6 +59,20 @@ CREATE TABLE IF NOT EXISTS runs (
   results TEXT NOT NULL DEFAULT '[]',
   duration_ms INTEGER
 );
+CREATE TABLE IF NOT EXISTS user_jobs (
+  user_id TEXT NOT NULL,
+  job_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'new',
+  viewed_at TEXT,
+  applied_at TEXT,
+  notes TEXT NOT NULL DEFAULT '',
+  next_step TEXT NOT NULL DEFAULT '',
+  next_step_at TEXT,
+  contact TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, job_id)
+);
+CREATE INDEX IF NOT EXISTS idx_user_jobs_job ON user_jobs(job_id);
 `);
 
 export interface JobRow {
@@ -203,13 +217,42 @@ export function jobExists(id: string): boolean {
   return !!db.query("SELECT 1 AS x FROM jobs WHERE id = ?").get(id);
 }
 
-export function getJob(id: string): Job | null {
-  const row = db.query("SELECT * FROM jobs WHERE id = ?").get(id) as JobRow | null;
+/** Shared job row joined with one account's own tracking fields. */
+const USER_JOB_COLUMNS = `
+  j.id, j.source, j.external_id, j.title, j.company, j.location, j.work_type, j.url, j.description, j.salary, j.applicants,
+  j.posted_at, j.posted_label, j.listed_date, j.fresh_at, j.sort_at, j.first_seen_at, j.last_seen_at,
+  u.viewed_at AS viewed_at,
+  j.score, j.tags, j.reasons, j.loc_type,
+  COALESCE(u.status, 'new') AS status,
+  u.applied_at AS applied_at,
+  COALESCE(u.notes, '') AS notes,
+  COALESCE(u.next_step, '') AS next_step,
+  u.next_step_at AS next_step_at,
+  COALESCE(u.contact, '') AS contact,
+  COALESCE(u.updated_at, j.updated_at) AS updated_at`;
+
+/** Without a userId this is the single-user (owner) view backed by the jobs table itself. */
+export function getJob(id: string, userId?: string): Job | null {
+  if (!userId) {
+    const row = db.query("SELECT * FROM jobs WHERE id = ?").get(id) as JobRow | null;
+    return row ? toJob(row) : null;
+  }
+  const row = db
+    .query(`SELECT ${USER_JOB_COLUMNS} FROM jobs j LEFT JOIN user_jobs u ON u.job_id = j.id AND u.user_id = ? WHERE j.id = ?`)
+    .get(userId, id) as JobRow | null;
   return row ? toJob(row) : null;
 }
 
-export function listJobs(): Job[] {
-  const rows = db.query("SELECT * FROM jobs ORDER BY sort_at DESC, first_seen_at DESC LIMIT 3000").all() as JobRow[];
+export function listJobs(userId?: string): Job[] {
+  if (!userId) {
+    const rows = db.query("SELECT * FROM jobs ORDER BY sort_at DESC, first_seen_at DESC LIMIT 3000").all() as JobRow[];
+    return rows.map(toJob);
+  }
+  const rows = db
+    .query(
+      `SELECT ${USER_JOB_COLUMNS} FROM jobs j LEFT JOIN user_jobs u ON u.job_id = j.id AND u.user_id = ? ORDER BY j.sort_at DESC, j.first_seen_at DESC LIMIT 3000`,
+    )
+    .all(userId) as JobRow[];
   return rows.map(toJob);
 }
 
@@ -313,13 +356,20 @@ const ALLOWED_PATCH = new Set([
   "viewed_at",
 ]);
 
-export function patchJob(id: string, patch: Record<string, unknown>, now = new Date().toISOString()): Job | null {
-  const existing = getJob(id);
+export function patchJob(
+  id: string,
+  patch: Record<string, unknown>,
+  now = new Date().toISOString(),
+  userId?: string,
+): Job | null {
+  const existing = getJob(id, userId);
   if (!existing) return null;
   const keys = Object.keys(patch).filter((k) => ALLOWED_PATCH.has(k));
   if (keys.length === 0) return existing;
   const sets: string[] = [];
-  const params: Record<string, unknown> = { $id: id, $now: now };
+  const params: Record<string, unknown> = userId
+    ? { $user_id: userId, $job_id: id, $now: now }
+    : { $id: id, $now: now };
   for (const k of keys) {
     let v = patch[k];
     if (k === "status") {
@@ -339,6 +389,17 @@ export function patchJob(id: string, patch: Record<string, unknown>, now = new D
     params[`$${k}`] = v === null || v === undefined ? null : String(v);
   }
   if (sets.length === 0) return existing;
+  if (userId) {
+    db.query("INSERT INTO user_jobs (user_id, job_id, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id, job_id) DO NOTHING").run(
+      userId,
+      id,
+      now,
+    );
+    db.query(`UPDATE user_jobs SET ${sets.join(", ")}, updated_at = $now WHERE user_id = $user_id AND job_id = $job_id`).run(
+      params as any,
+    );
+    return getJob(id, userId);
+  }
   db.query(`UPDATE jobs SET ${sets.join(", ")}, updated_at = $now WHERE id = $id`).run(params as any);
   return getJob(id);
 }

@@ -1,0 +1,9 @@
+data
+.git
+.freebuff
+.cloud-attachments
+node_modules
+.env
+.env.*
+*.log
+tmp

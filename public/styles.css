@@ -199,7 +199,16 @@ code {
 .login-sub { margin: 0 0 22px; color: var(--muted); font-size: 13px; line-height: 1.55; }
 #login-form { display: flex; flex-direction: column; gap: 8px; }
 #login-form label { font-family: var(--mono); font-size: 10px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); font-weight: 500; }
-#login-pw { padding: 11px 12px; font-size: 14px; border-radius: 8px; background: #0a0b0d; }
+#login-pw, #login-email { padding: 11px 12px; font-size: 14px; border-radius: 8px; background: #0a0b0d; }
+#login-email-field { display: flex; flex-direction: column; gap: 8px; }
+#login-email-field.hidden { display: none; }
+.login-tabs { display: flex; gap: 4px; padding: 4px; margin-bottom: 18px; background: #0a0b0d; border: 1px solid var(--line-2); border-radius: 9px; }
+.login-tabs.hidden { display: none; }
+.login-tab { flex: 1; padding: 8px 10px; font: inherit; font-size: 13px; font-weight: 500; color: var(--muted); background: transparent; border: 0; border-radius: 6px; cursor: pointer; }
+.login-tab.active { color: var(--ink); background: #1a1c20; }
+.login-switch { display: block; margin: 14px auto 0; padding: 4px 6px; font: inherit; font-size: 12px; color: var(--muted); background: transparent; border: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.login-switch:hover { color: var(--ink); }
+.login-switch.hidden { display: none; }
 .login-error { min-height: 18px; color: #ff8a7a; font-size: 12.5px; font-weight: 500; }
 .login-foot { margin: 18px 0 0; font-size: 11.5px; color: var(--faint); line-height: 1.55; border-top: 1px solid var(--line); padding-top: 14px; }
 
